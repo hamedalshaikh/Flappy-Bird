@@ -1,0 +1,6 @@
+{
+  "name": "Skyward Flap 3D",
+  "description": "A 3D arcade flight game set in a sunlit sky kingdom with a dynamic day-night cycle, switchable Side-Scroll and 3D Chase cameras, Sky Coins, power-ups, and unlockable 3D bird skins.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

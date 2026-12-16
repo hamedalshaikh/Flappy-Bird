@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { ComfortModal } from './components/ComfortModal';
 import { GameHud } from './components/GameHud';
 import { GameOverModal, PauseModal } from './components/GameModals';
 import { HangarDock } from './components/HangarDock';
 import { TitleOverlay } from './components/TitleOverlay';
 import { soundEngine } from './game/audio';
 import { FlappyEngine } from './game/FlappyEngine';
+import { haptics } from './game/haptics';
 import {
   BIRD_SKINS,
   getSkinById,
@@ -13,6 +15,8 @@ import {
   type BirdSkinId,
   type HudSnapshot,
   type PlayerProfile,
+  type QualityMode,
+  type ThumbLayout,
 } from './game/types';
 
 export default function App() {
@@ -25,6 +29,7 @@ export default function App() {
 
   const [previewSkin, setPreviewSkin] = useState<BirdSkinId>(profile.selectedSkin);
   const [returnToGameOver, setReturnToGameOver] = useState(false);
+  const [comfortOpen, setComfortOpen] = useState(false);
   const [contextLost, setContextLost] = useState(false);
 
   const [hud, setHud] = useState<HudSnapshot>({
@@ -44,10 +49,14 @@ export default function App() {
     },
   });
 
-  // Sync mute state on initial load and updates
+  // Sync audio & haptics preferences
   useEffect(() => {
     soundEngine.setMuted(profile.muted);
   }, [profile.muted]);
+
+  useEffect(() => {
+    haptics.setEnabled(profile.hapticsEnabled);
+  }, [profile.hapticsEnabled]);
 
   // Mount isolated Three.js engine once
   useEffect(() => {
@@ -60,6 +69,8 @@ export default function App() {
       initial.selectedSkin,
       initial.cameraMode,
       initial.bestScore,
+      initial.qualityMode,
+      initial.reducedMotion,
       {
         onHudUpdate: (snapshot) => {
           setHud(snapshot);
@@ -100,6 +111,8 @@ export default function App() {
   const handleStartFlight = useCallback(() => {
     soundEngine.unlock();
     soundEngine.playClick();
+    haptics.click();
+    setComfortOpen(false);
     setReturnToGameOver(false);
     engineRef.current?.startNewRun();
   }, []);
@@ -107,6 +120,7 @@ export default function App() {
   const handleToggleCamera = useCallback(() => {
     soundEngine.unlock();
     soundEngine.playClick();
+    haptics.click();
     const engine = engineRef.current;
     if (!engine) return;
     const nextMode = engine.toggleCameraMode();
@@ -118,6 +132,7 @@ export default function App() {
   }, []);
 
   const handleToggleMute = useCallback(() => {
+    haptics.click();
     setProfile((prev) => {
       const nextMuted = !prev.muted;
       soundEngine.setMuted(nextMuted);
@@ -137,9 +152,12 @@ export default function App() {
     const phase = engine.getPhase();
     if (phase === 'PLAYING' || phase === 'READY') {
       soundEngine.playClick();
+      haptics.click();
       engine.setPhase('PAUSED');
     } else if (phase === 'PAUSED') {
       soundEngine.playClick();
+      haptics.click();
+      setComfortOpen(false);
       engine.setPhase('PLAYING');
     }
   }, []);
@@ -147,6 +165,8 @@ export default function App() {
   const handleOpenHangar = useCallback((fromGameOver = false) => {
     soundEngine.unlock();
     soundEngine.playClick();
+    haptics.click();
+    setComfortOpen(false);
     setReturnToGameOver(fromGameOver);
     setPreviewSkin(profileRef.current.selectedSkin);
     engineRef.current?.setSkin(profileRef.current.selectedSkin);
@@ -155,12 +175,14 @@ export default function App() {
 
   const handleCloseHangar = useCallback(() => {
     soundEngine.playClick();
+    haptics.click();
     engineRef.current?.setSkin(profileRef.current.selectedSkin);
     engineRef.current?.setPhase(returnToGameOver ? 'GAME_OVER' : 'TITLE');
   }, [returnToGameOver]);
 
   const handleSelectPreview = useCallback((id: BirdSkinId) => {
     soundEngine.playClick();
+    haptics.click();
     setPreviewSkin(id);
     engineRef.current?.setSkin(id);
   }, []);
@@ -173,6 +195,7 @@ export default function App() {
       const alreadyUnlocked = prev.unlockedSkins.includes(id);
       if (alreadyUnlocked) {
         soundEngine.playClick();
+        haptics.click();
         const updated = { ...prev, selectedSkin: id };
         saveProfile(updated);
         engineRef.current?.setSkin(id);
@@ -180,6 +203,7 @@ export default function App() {
       }
       if (prev.coins < skinDef.cost) return prev;
       soundEngine.playUnlock();
+      haptics.powerUp();
       const updated: PlayerProfile = {
         ...prev,
         coins: prev.coins - skinDef.cost,
@@ -194,8 +218,55 @@ export default function App() {
 
   const handleExitToTitle = useCallback(() => {
     soundEngine.playClick();
+    haptics.click();
+    setComfortOpen(false);
     setReturnToGameOver(false);
     engineRef.current?.setPhase('TITLE');
+  }, []);
+
+  const handleChangeQuality = useCallback((mode: QualityMode) => {
+    soundEngine.playClick();
+    haptics.click();
+    engineRef.current?.setQualityMode(mode);
+    setProfile((prev) => {
+      const updated = { ...prev, qualityMode: mode };
+      saveProfile(updated);
+      return updated;
+    });
+  }, []);
+
+  const handleToggleReducedMotion = useCallback(() => {
+    soundEngine.playClick();
+    haptics.click();
+    setProfile((prev) => {
+      const next = !prev.reducedMotion;
+      engineRef.current?.setReducedMotion(next);
+      const updated = { ...prev, reducedMotion: next };
+      saveProfile(updated);
+      return updated;
+    });
+  }, []);
+
+  const handleToggleHaptics = useCallback(() => {
+    soundEngine.playClick();
+    setProfile((prev) => {
+      const next = !prev.hapticsEnabled;
+      haptics.setEnabled(next);
+      if (next) haptics.click();
+      const updated = { ...prev, hapticsEnabled: next };
+      saveProfile(updated);
+      return updated;
+    });
+  }, []);
+
+  const handleChangeThumbLayout = useCallback((layout: ThumbLayout) => {
+    soundEngine.playClick();
+    haptics.click();
+    setProfile((prev) => {
+      const updated = { ...prev, thumbLayout: layout };
+      saveProfile(updated);
+      return updated;
+    });
   }, []);
 
   // Keyboard controls + blur safety
@@ -216,6 +287,11 @@ export default function App() {
         return;
       }
       if (key === 'KeyP' || key === 'Escape') {
+        if (comfortOpen) {
+          e.preventDefault();
+          setComfortOpen(false);
+          return;
+        }
         if (phase === 'PLAYING' || phase === 'READY' || phase === 'PAUSED') {
           e.preventDefault();
           handlePause();
@@ -225,6 +301,8 @@ export default function App() {
         }
         return;
       }
+
+      if (comfortOpen) return;
 
       if (key === 'Space' || key === 'ArrowUp' || key === 'KeyW' || key === 'Enter') {
         e.preventDefault();
@@ -251,9 +329,17 @@ export default function App() {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('blur', onWindowBlur);
     };
-  }, [handleCloseHangar, handlePause, handleStartFlight, handleToggleCamera, handleToggleMute]);
+  }, [
+    comfortOpen,
+    handleCloseHangar,
+    handlePause,
+    handleStartFlight,
+    handleToggleCamera,
+    handleToggleMute,
+  ]);
 
   const handleViewportPointerDown = () => {
+    if (comfortOpen) return;
     const phase = engineRef.current?.getPhase();
     if (phase === 'READY' || phase === 'PLAYING') {
       engineRef.current?.triggerFlap();
@@ -261,10 +347,13 @@ export default function App() {
   };
 
   const activeSkin = getSkinById(profile.selectedSkin);
+  const isFlightActive = hud.phase === 'READY' || hud.phase === 'PLAYING';
 
   return (
     <div
-      className="relative w-screen h-screen overflow-hidden bg-sky-950 select-none"
+      className={`relative w-screen h-[100dvh] overflow-hidden bg-sky-950 select-none ${
+        isFlightActive ? 'touch-none' : 'touch-manipulation'
+      }`}
       onPointerDown={handleViewportPointerDown}
     >
       {/* Isolated WebGL Canvas Mount */}
@@ -288,6 +377,7 @@ export default function App() {
         totalCoins={profile.coins}
         bestScore={profile.bestScore}
         muted={profile.muted}
+        thumbLayout={profile.thumbLayout}
         onToggleCamera={handleToggleCamera}
         onToggleMute={handleToggleMute}
         onPause={handlePause}
@@ -303,6 +393,11 @@ export default function App() {
           onStart={handleStartFlight}
           onOpenHangar={() => handleOpenHangar(false)}
           onToggleCamera={handleToggleCamera}
+          onOpenComfort={() => {
+            soundEngine.playClick();
+            haptics.click();
+            setComfortOpen(true);
+          }}
         />
       )}
 
@@ -320,12 +415,17 @@ export default function App() {
       )}
 
       {/* Pause Modal */}
-      {hud.phase === 'PAUSED' && (
+      {hud.phase === 'PAUSED' && !comfortOpen && (
         <PauseModal
           hud={hud}
           onResume={() => engineRef.current?.setPhase('PLAYING')}
           onRestart={handleStartFlight}
           onToggleCamera={handleToggleCamera}
+          onOpenComfort={() => {
+            soundEngine.playClick();
+            haptics.click();
+            setComfortOpen(true);
+          }}
           onExitTitle={handleExitToTitle}
         />
       )}
@@ -339,6 +439,25 @@ export default function App() {
           onRestart={handleStartFlight}
           onOpenHangar={() => handleOpenHangar(true)}
           onExitTitle={handleExitToTitle}
+        />
+      )}
+
+      {/* Comfort & Display Settings Modal */}
+      {comfortOpen && (
+        <ComfortModal
+          qualityMode={profile.qualityMode}
+          reducedMotion={profile.reducedMotion}
+          hapticsEnabled={profile.hapticsEnabled}
+          thumbLayout={profile.thumbLayout}
+          onChangeQuality={handleChangeQuality}
+          onToggleReducedMotion={handleToggleReducedMotion}
+          onToggleHaptics={handleToggleHaptics}
+          onChangeThumbLayout={handleChangeThumbLayout}
+          onClose={() => {
+            soundEngine.playClick();
+            haptics.click();
+            setComfortOpen(false);
+          }}
         />
       )}
     </div>

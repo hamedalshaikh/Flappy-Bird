@@ -8,6 +8,10 @@ export type BirdSkinId = 'wren' | 'jay' | 'cardinal' | 'kingfisher' | 'owl';
 
 export type MedalTier = 'none' | 'bronze' | 'silver' | 'gold' | 'platinum';
 
+export type QualityMode = 'auto' | 'high' | 'eco';
+
+export type ThumbLayout = 'top' | 'bottom';
+
 export interface BirdSkinDef {
   id: BirdSkinId;
   name: string;
@@ -128,23 +132,57 @@ export interface PlayerProfile {
   selectedSkin: BirdSkinId;
   cameraMode: CameraMode;
   muted: boolean;
+  qualityMode: QualityMode;
+  reducedMotion: boolean;
+  hapticsEnabled: boolean;
+  thumbLayout: ThumbLayout;
 }
 
 const STORAGE_KEY = 'skyward_flap_3d_profile_v1';
 
-export const DEFAULT_PROFILE: PlayerProfile = {
-  bestScore: 0,
-  coins: 0,
-  unlockedSkins: ['wren'],
-  selectedSkin: 'wren',
-  cameraMode: 'side',
-  muted: false,
-};
+export function detectPrefersReducedMotion(): boolean {
+  if (typeof window === 'undefined' || !window.matchMedia) return false;
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+export function detectTouchDevice(): boolean {
+  if (typeof window === 'undefined') return false;
+  const coarse = window.matchMedia?.('(pointer: coarse)').matches ?? false;
+  return coarse || navigator.maxTouchPoints > 0;
+}
+
+export function resolveQualityTier(mode: QualityMode, isSoftwareGl: boolean): 'high' | 'eco' {
+  if (mode === 'high') return 'high';
+  if (mode === 'eco' || isSoftwareGl) return 'eco';
+
+  if (typeof navigator !== 'undefined') {
+    const cores = navigator.hardwareConcurrency ?? 8;
+    const mem = (navigator as unknown as { deviceMemory?: number }).deviceMemory ?? 8;
+    if (cores <= 4 || mem <= 4) return 'eco';
+  }
+  return 'high';
+}
+
+export function getDefaultProfile(): PlayerProfile {
+  return {
+    bestScore: 0,
+    coins: 0,
+    unlockedSkins: ['wren'],
+    selectedSkin: 'wren',
+    cameraMode: 'side',
+    muted: false,
+    qualityMode: 'auto',
+    reducedMotion: detectPrefersReducedMotion(),
+    hapticsEnabled: true,
+    thumbLayout: detectTouchDevice() ? 'bottom' : 'top',
+  };
+}
 
 export function loadProfile(): PlayerProfile {
+  const defaults = getDefaultProfile();
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return { ...DEFAULT_PROFILE };
+    if (!raw) return defaults;
     const parsed = JSON.parse(raw) as Partial<PlayerProfile>;
     const validSkinIds = new Set(BIRD_SKINS.map((s) => s.id));
     const unlocked: BirdSkinId[] = Array.isArray(parsed.unlockedSkins)
@@ -155,16 +193,32 @@ export function loadProfile(): PlayerProfile {
       parsed.selectedSkin && unlocked.includes(parsed.selectedSkin)
         ? parsed.selectedSkin
         : 'wren';
+    const qualityMode: QualityMode =
+      parsed.qualityMode === 'high' || parsed.qualityMode === 'eco' ? parsed.qualityMode : 'auto';
+    const thumbLayout: ThumbLayout =
+      parsed.thumbLayout === 'top' || parsed.thumbLayout === 'bottom'
+        ? parsed.thumbLayout
+        : defaults.thumbLayout;
+
     return {
-      bestScore: typeof parsed.bestScore === 'number' && parsed.bestScore >= 0 ? Math.floor(parsed.bestScore) : 0,
+      bestScore:
+        typeof parsed.bestScore === 'number' && parsed.bestScore >= 0
+          ? Math.floor(parsed.bestScore)
+          : 0,
       coins: typeof parsed.coins === 'number' && parsed.coins >= 0 ? Math.floor(parsed.coins) : 0,
       unlockedSkins: unlocked,
       selectedSkin: selected,
       cameraMode: parsed.cameraMode === 'chase' ? 'chase' : 'side',
       muted: Boolean(parsed.muted),
+      qualityMode,
+      reducedMotion:
+        typeof parsed.reducedMotion === 'boolean' ? parsed.reducedMotion : defaults.reducedMotion,
+      hapticsEnabled:
+        typeof parsed.hapticsEnabled === 'boolean' ? parsed.hapticsEnabled : defaults.hapticsEnabled,
+      thumbLayout,
     };
   } catch {
-    return { ...DEFAULT_PROFILE };
+    return defaults;
   }
 }
 

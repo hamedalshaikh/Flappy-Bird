@@ -2,15 +2,18 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { soundEngine } from './audio';
 import { createBirdRig, type BirdRig } from './birdBuilder';
+import { haptics } from './haptics';
 import { createProceduralTextures, type ProceduralTextureSet } from './textures';
 import {
   getMedalForScore,
   getSkinById,
+  resolveQualityTier,
   type BirdSkinId,
   type CameraMode,
   type GamePhase,
   type HudSnapshot,
   type PowerUpType,
+  type QualityMode,
 } from './types';
 import { createWorldObjects, type PipePair, type WorldObjects } from './worldBuilder';
 
@@ -53,6 +56,12 @@ export class FlappyEngine {
   private world: WorldObjects;
 
   private isSoftwareGl: boolean;
+  private qualityMode: QualityMode = 'auto';
+  private resolvedQuality: 'high' | 'eco' = 'high';
+  private reducedMotion = false;
+  private resizeObserver: ResizeObserver | null = null;
+  private viewportWidth = 1280;
+  private viewportHeight = 720;
   private frameId = 0;
   private disposed = false;
   private clock = new THREE.Clock();
@@ -106,12 +115,16 @@ export class FlappyEngine {
     initialSkin: BirdSkinId,
     initialCamera: CameraMode,
     bestScore: number,
+    initialQuality: QualityMode,
+    initialReducedMotion: boolean,
     callbacks: EngineCallbacks,
   ) {
     this.container = container;
     this.skinId = initialSkin;
     this.cameraMode = initialCamera;
     this.bestScore = bestScore;
+    this.qualityMode = initialQuality;
+    this.reducedMotion = initialReducedMotion;
     this.callbacks = callbacks;
 
     this.isSoftwareGl = (() => {
@@ -128,6 +141,8 @@ export class FlappyEngine {
       }
     })();
 
+    this.resolvedQuality = resolveQualityTier(this.qualityMode, this.isSoftwareGl);
+
     this.renderer = new THREE.WebGLRenderer({
       antialias: !this.isSoftwareGl,
       powerPreference: 'high-performance',
@@ -135,14 +150,14 @@ export class FlappyEngine {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.12;
-    this.renderer.setPixelRatio(
-      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2),
-    );
-    this.renderer.shadowMap.enabled = !this.isSoftwareGl;
+    this.renderer.setPixelRatio(this.computeTargetPixelRatio());
+    this.renderer.shadowMap.enabled = this.resolvedQuality === 'high' && !this.isSoftwareGl;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
     const width = container.clientWidth || window.innerWidth;
     const height = container.clientHeight || window.innerHeight;
+    this.viewportWidth = width;
+    this.viewportHeight = height;
     this.renderer.setSize(width, height);
     this.renderer.domElement.style.display = 'block';
     this.renderer.domElement.style.width = '100%';
@@ -167,7 +182,7 @@ export class FlappyEngine {
     // 3-point sky kingdom lighting (warm key + cool hemisphere fill + rim)
     this.sunLight = new THREE.DirectionalLight(0xfff2d0, 1.9);
     this.sunLight.position.set(14, 24, 12);
-    this.sunLight.castShadow = !this.isSoftwareGl;
+    this.sunLight.castShadow = this.resolvedQuality === 'high' && !this.isSoftwareGl;
     this.sunLight.shadow.mapSize.set(1024, 1024);
     this.sunLight.shadow.camera.near = 1;
     this.sunLight.shadow.camera.far = 65;
@@ -201,9 +216,38 @@ export class FlappyEngine {
     this.renderer.domElement.addEventListener('webglcontextlost', this.handleContextLost);
     this.renderer.domElement.addEventListener('webglcontextrestored', this.handleContextRestored);
     window.addEventListener('resize', this.handleResize);
+    window.visualViewport?.addEventListener('resize', this.handleResize);
+    if (typeof ResizeObserver !== 'undefined') {
+      this.resizeObserver = new ResizeObserver(() => this.handleResize());
+      this.resizeObserver.observe(this.container);
+    }
 
     this.pushHud(true);
     this.scheduleNextTick();
+  }
+
+  private computeTargetPixelRatio(): number {
+    if (this.isSoftwareGl) return 1;
+    const rawDpr = window.devicePixelRatio || 1;
+    return this.resolvedQuality === 'eco' ? Math.min(rawDpr, 1.25) : Math.min(rawDpr, 2);
+  }
+
+  public setQualityMode(mode: QualityMode): void {
+    this.qualityMode = mode;
+    this.resolvedQuality = resolveQualityTier(mode, this.isSoftwareGl);
+    this.renderer.setPixelRatio(this.computeTargetPixelRatio());
+    const enableShadows = this.resolvedQuality === 'high' && !this.isSoftwareGl;
+    this.renderer.shadowMap.enabled = enableShadows;
+    this.sunLight.castShadow = enableShadows;
+    this.handleResize();
+  }
+
+  public setReducedMotion(reduced: boolean): void {
+    this.reducedMotion = reduced;
+    if (reduced) {
+      this.shakeIntensity = 0;
+      this.hitstopTimer = 0;
+    }
   }
 
   private handleContextLost = (e: Event) => {
@@ -223,6 +267,8 @@ export class FlappyEngine {
     const w = this.container.clientWidth || window.innerWidth;
     const h = this.container.clientHeight || window.innerHeight;
     if (w <= 0 || h <= 0) return;
+    this.viewportWidth = w;
+    this.viewportHeight = h;
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
@@ -402,11 +448,13 @@ export class FlappyEngine {
     this.flapCooldown = 0.085;
     this.flapBufferTimer = 0;
     this.wingBoost = 1.0;
-    this.squashY = 1.24;
-    this.squashVel = -1.6;
+    this.squashY = this.reducedMotion ? 1.1 : 1.24;
+    this.squashVel = this.reducedMotion ? -0.8 : -1.6;
     const skin = getSkinById(this.skinId);
-    this.world.emitParticles(0, this.birdY - 0.1, 0, skin.trailColor, 5, 3.6, -8);
+    const particleCount = this.resolvedQuality === 'eco' ? 3 : 5;
+    this.world.emitParticles(0, this.birdY - 0.1, 0, skin.trailColor, particleCount, 3.6, -8);
     soundEngine.playFlap();
+    haptics.flap();
   }
 
   private scheduleNextTick(): void {
@@ -585,6 +633,7 @@ export class FlappyEngine {
             this.isNewBest = true;
           }
           soundEngine.playScore();
+          haptics.score();
         }
 
         // Recycle pipe off-screen left
@@ -637,8 +686,17 @@ export class FlappyEngine {
           coin.active = false;
           coin.mesh.visible = false;
           this.runCoins += 1;
-          this.world.emitParticles(coin.x, coin.y, 0, '#fbbf24', 10, 4.8, -6);
+          this.world.emitParticles(
+            coin.x,
+            coin.y,
+            0,
+            '#fbbf24',
+            this.resolvedQuality === 'eco' ? 5 : 10,
+            4.8,
+            -6,
+          );
           soundEngine.playCoin();
+          haptics.coin();
           this.callbacks.onCoinCollected(this.runCoins);
         } else if (coin.x < -18) {
           coin.active = false;
@@ -723,17 +781,19 @@ export class FlappyEngine {
   }
 
   private activatePowerUp(type: PowerUpType, x: number, y: number): void {
+    const count = this.resolvedQuality === 'eco' ? 7 : 14;
     if (type === 'shield') {
       this.hasShield = true;
-      this.world.emitParticles(x, y, 0, '#38bdf8', 14, 5.5, -4);
+      this.world.emitParticles(x, y, 0, '#38bdf8', count, 5.5, -4);
     } else if (type === 'magnet') {
       this.magnetRemaining = MAGNET_DURATION;
-      this.world.emitParticles(x, y, 0, '#fb7185', 14, 5.5, -4);
+      this.world.emitParticles(x, y, 0, '#fb7185', count, 5.5, -4);
     } else {
       this.slowMoRemaining = SLOWMO_DURATION;
-      this.world.emitParticles(x, y, 0, '#a78bfa', 14, 5.5, -4);
+      this.world.emitParticles(x, y, 0, '#a78bfa', count, 5.5, -4);
     }
     soundEngine.playPowerUp(type);
+    haptics.powerUp();
     this.pushHud(true);
   }
 
@@ -750,49 +810,72 @@ export class FlappyEngine {
     this.hasShield = false;
     this.invulnTimer = 1.35;
     this.birdVy = bounceVy;
-    this.hitstopTimer = 0.055;
-    this.shakeIntensity = 0.45;
-    this.world.emitParticles(x, y, 0, '#38bdf8', 20, 7.5, -8);
+    this.hitstopTimer = this.reducedMotion ? 0 : 0.055;
+    this.shakeIntensity = this.reducedMotion ? 0 : 0.45;
+    this.world.emitParticles(x, y, 0, '#38bdf8', this.resolvedQuality === 'eco' ? 10 : 20, 7.5, -8);
     soundEngine.playShieldBreak();
+    haptics.shieldBreak();
     this.pushHud(true);
   }
 
   private triggerGameOver(): void {
     this.phase = 'GAME_OVER';
-    this.hitstopTimer = 0.055;
-    this.shakeIntensity = 0.72;
+    this.hitstopTimer = this.reducedMotion ? 0 : 0.055;
+    this.shakeIntensity = this.reducedMotion ? 0 : 0.72;
     this.birdVy = 4.2;
     const skin = getSkinById(this.skinId);
-    this.world.emitParticles(0, this.birdY, 0, skin.bodyColor, 24, 7.5, -14);
+    this.world.emitParticles(
+      0,
+      this.birdY,
+      0,
+      skin.bodyColor,
+      this.resolvedQuality === 'eco' ? 12 : 24,
+      7.5,
+      -14,
+    );
     soundEngine.playHit();
+    haptics.crash();
     this.pushHud(true);
     this.callbacks.onRunEnd(this.score, this.runCoins, this.isNewBest);
   }
 
   private updateCamera(dt: number): void {
+    const aspect = this.camera.aspect || 1;
+    // Normalized narrowness for portrait phones (0 at aspect >= 1.2, up to 1 at narrow portrait 0.45)
+    const portraitFactor = THREE.MathUtils.clamp((1.2 - aspect) / 0.75, 0, 1);
+    const isShortLandscape = this.viewportHeight <= 500 && aspect > 1.3;
+
     let targetFov = 46;
 
     if (this.phase === 'TITLE') {
-      const sway = Math.sin(this.elapsedTime * 0.45) * 1.4;
-      _camTargetPos.set(3.2 + sway * 0.5, 1.55, 10.6);
-      _camTargetLook.set(0.8, 0.75, 0);
-      targetFov = 44;
+      const sway = this.reducedMotion ? 0 : Math.sin(this.elapsedTime * 0.45) * 1.4;
+      const zDist = 10.6 + portraitFactor * 4.2 + (isShortLandscape ? 1.5 : 0);
+      const xCenter = 2.4 - portraitFactor * 1.3;
+      _camTargetPos.set(xCenter + sway * 0.5, 1.45, zDist);
+      _camTargetLook.set(0.65 - portraitFactor * 0.45, 0.75, 0);
+      targetFov = 44 + portraitFactor * 8;
     } else if (this.phase === 'HANGAR') {
-      _camTargetPos.set(2.35, 1.25, 3.35);
-      _camTargetLook.set(0.05, 0.82, 0);
-      targetFov = 38;
+      const zPull = 3.35 + portraitFactor * 1.65 + (isShortLandscape ? 0.85 : 0);
+      _camTargetPos.set(2.35 + portraitFactor * 0.6, 1.18, zPull);
+      // Offset look slightly downward on compact portrait/landscape so bird clears bottom Hangar dock
+      _camTargetLook.set(0.05, isShortLandscape ? 0.52 : 0.65 - portraitFactor * 0.12, 0);
+      targetFov = 38 + portraitFactor * 7;
     } else if (this.cameraMode === 'chase') {
-      _camTargetPos.set(-5.8, this.birdY * 0.72 + 1.45, 0.25);
+      const chaseBack = -5.8 - portraitFactor * 1.55;
+      _camTargetPos.set(chaseBack, this.birdY * 0.72 + 1.45, 0.25);
       _camTargetLook.set(14.0, this.birdY * 0.46 + 0.2, 0);
-      targetFov = this.slowMoRemaining > 0 ? 56 : 64;
+      const baseChaseFov = 64 + portraitFactor * 12;
+      targetFov = !this.reducedMotion && this.slowMoRemaining > 0 ? baseChaseFov - 7 : baseChaseFov;
     } else {
-      // Classic 3D Side-Scroll view with slight parallax tilt
-      _camTargetPos.set(3.4, this.birdY * 0.22 + 0.55, 15.8);
-      _camTargetLook.set(3.8, this.birdY * 0.18 + 0.25, 0);
-      targetFov = 46;
+      // Adaptive 3D Side-Scroll: pulls back & shifts look-ahead on portrait phones so >=2 pipes stay visible
+      const sideZ = 15.8 + portraitFactor * 7.6 + (isShortLandscape ? 1.4 : 0);
+      const sideX = 3.4 + portraitFactor * 1.85;
+      _camTargetPos.set(sideX, this.birdY * 0.22 + 0.55, sideZ);
+      _camTargetLook.set(3.8 + portraitFactor * 1.75, this.birdY * 0.18 + 0.25, 0);
+      targetFov = 46 + portraitFactor * 9;
     }
 
-    const posLambda = this.phase === 'PLAYING' ? 8.5 : 4.5;
+    const posLambda = this.reducedMotion ? 5.5 : this.phase === 'PLAYING' ? 8.5 : 4.5;
     this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, _camTargetPos.x, posLambda, dt);
     this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, _camTargetPos.y, posLambda, dt);
     this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, _camTargetPos.z, posLambda, dt);
@@ -801,7 +884,7 @@ export class FlappyEngine {
     _camCurrentLook.y = THREE.MathUtils.damp(_camCurrentLook.y, _camTargetLook.y, posLambda, dt);
     _camCurrentLook.z = THREE.MathUtils.damp(_camCurrentLook.z, _camTargetLook.z, posLambda, dt);
 
-    if (this.shakeIntensity > 0.005) {
+    if (!this.reducedMotion && this.shakeIntensity > 0.005) {
       this.shakeIntensity = THREE.MathUtils.damp(this.shakeIntensity, 0, 14, dt);
       this.camera.position.x += (Math.random() - 0.5) * this.shakeIntensity;
       this.camera.position.y += (Math.random() - 0.5) * this.shakeIntensity;
@@ -864,6 +947,8 @@ export class FlappyEngine {
     window.cancelAnimationFrame(this.frameId);
     window.clearTimeout(this.frameId);
     window.removeEventListener('resize', this.handleResize);
+    window.visualViewport?.removeEventListener('resize', this.handleResize);
+    this.resizeObserver?.disconnect();
     this.renderer.domElement.removeEventListener('webglcontextlost', this.handleContextLost);
     this.renderer.domElement.removeEventListener('webglcontextrestored', this.handleContextRestored);
 

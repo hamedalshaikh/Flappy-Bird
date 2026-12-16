@@ -1,5 +1,5 @@
 import React from 'react';
-import { Camera, Feather, Home, Play, RotateCcw } from 'lucide-react';
+import { Camera, Feather, Home, Play, RotateCcw, SlidersHorizontal } from 'lucide-react';
 import type { HudSnapshot, MedalTier } from '../game/types';
 import { CoinGlyph } from './GameHud';
 
@@ -8,6 +8,7 @@ interface PauseModalProps {
   onResume: () => void;
   onRestart: () => void;
   onToggleCamera: () => void;
+  onOpenComfort: () => void;
   onExitTitle: () => void;
 }
 
@@ -16,14 +17,15 @@ export const PauseModal: React.FC<PauseModalProps> = ({
   onResume,
   onRestart,
   onToggleCamera,
+  onOpenComfort,
   onExitTitle,
 }) => {
   return (
     <div
-      className="fixed inset-0 z-30 flex items-center justify-center bg-slate-950/60 p-4"
+      className="fixed inset-0 z-30 flex items-center justify-center bg-slate-950/60 p-4 safe-area-shell"
       onPointerDown={(e) => e.stopPropagation()}
     >
-      <div className="w-full max-w-sm rounded-2xl bg-slate-900 border border-white/15 p-6 shadow-2xl">
+      <div className="w-full max-w-sm max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-2xl bg-slate-900 border border-white/15 p-5 sm:p-6 shadow-2xl">
         <h2 className="font-display text-2xl font-extrabold text-white text-center">Flight Paused</h2>
         <p className="mt-1 text-xs text-slate-300 text-center">
           Score {hud.score} · {hud.dayStageName}
@@ -50,10 +52,19 @@ export const PauseModal: React.FC<PauseModalProps> = ({
 
           <button
             type="button"
+            onClick={onOpenComfort}
+            className="flex items-center justify-center gap-2 min-h-[44px] px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/10 text-xs sm:text-sm font-semibold text-white cursor-pointer transition-colors"
+          >
+            <SlidersHorizontal className="w-4 h-4 text-emerald-400" />
+            <span>Comfort &amp; Display</span>
+          </button>
+
+          <button
+            type="button"
             onClick={onRestart}
             className="flex items-center justify-center gap-2 min-h-[44px] px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/10 text-xs sm:text-sm font-semibold text-white cursor-pointer transition-colors"
           >
-            <RotateCcw className="w-4 h-4 text-emerald-400" />
+            <RotateCcw className="w-4 h-4 text-amber-400" />
             <span>Restart Run</span>
           </button>
 
@@ -82,7 +93,7 @@ const MedalBadge: React.FC<{ medal: MedalTier }> = ({ medal }) => {
   const m = palette[medal];
   return (
     <div className="flex flex-col items-center gap-1.5">
-      <svg viewBox="0 0 64 64" className="w-14 h-14" aria-hidden="true">
+      <svg viewBox="0 0 64 64" className="w-12 h-12 sm:w-14 sm:h-14" aria-hidden="true">
         <path d="M22 6h20l-4 16H26z" fill="#EF4444" />
         <circle cx="32" cy="38" r="19" fill={m.fill} stroke={m.rim} strokeWidth="3.5" />
         <path
@@ -91,7 +102,7 @@ const MedalBadge: React.FC<{ medal: MedalTier }> = ({ medal }) => {
           opacity={medal === 'none' ? 0.35 : 0.95}
         />
       </svg>
-      <span className="text-xs font-semibold text-slate-200">{m.label}</span>
+      <span className="text-[11px] sm:text-xs font-semibold text-slate-200 text-center">{m.label}</span>
     </div>
   );
 };
@@ -115,38 +126,40 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
 }) => {
   return (
     <div
-      className="fixed inset-0 z-30 flex items-center justify-center bg-slate-950/65 p-4"
+      className="fixed inset-0 z-30 flex items-center justify-center bg-slate-950/65 p-4 safe-area-shell"
       onPointerDown={(e) => e.stopPropagation()}
     >
-      <div className="w-full max-w-md rounded-2xl bg-slate-900 border border-white/15 p-6 shadow-2xl">
+      <div className="w-full max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-2xl bg-slate-900 border border-white/15 p-5 sm:p-6 shadow-2xl">
         <div className="text-center">
-          <h2 className="font-display text-3xl font-extrabold text-white">Run Complete</h2>
+          <h2 className="font-display text-2xl sm:text-3xl font-extrabold text-white">Run Complete</h2>
           {hud.isNewBest && hud.score > 0 && (
             <p className="mt-1 text-xs font-bold text-amber-300">New Personal Best</p>
           )}
         </div>
 
         {/* Medal + Score Grid */}
-        <div className="mt-5 grid grid-cols-2 items-center gap-4 rounded-xl bg-slate-950/80 border border-white/10 p-4">
+        <div className="mt-4 grid grid-cols-2 items-center gap-3 sm:gap-4 rounded-xl bg-slate-950/80 border border-white/10 p-3.5 sm:p-4">
           <div className="flex justify-center">
             <MedalBadge medal={hud.medal} />
           </div>
 
-          <div className="flex flex-col gap-3">
+          <div className="flex flex-col gap-2.5">
             <div>
               <div className="text-xs font-medium text-slate-400">Score</div>
-              <div className="font-display font-mono-num text-3xl font-extrabold text-white">
+              <div className="font-display font-mono-num text-2xl sm:text-3xl font-extrabold text-white">
                 {hud.score}
               </div>
             </div>
             <div className="flex items-center justify-between border-t border-white/10 pt-2">
               <div>
                 <div className="text-[11px] font-medium text-slate-400">Best</div>
-                <div className="font-mono-num text-base font-bold text-amber-300">{bestScore}</div>
+                <div className="font-mono-num text-sm sm:text-base font-bold text-amber-300">
+                  {bestScore}
+                </div>
               </div>
               <div className="text-right">
                 <div className="text-[11px] font-medium text-slate-400">Run Coins</div>
-                <div className="flex items-center justify-end gap-1 font-mono-num text-base font-bold text-amber-300">
+                <div className="flex items-center justify-end gap-1 font-mono-num text-sm sm:text-base font-bold text-amber-300">
                   <CoinGlyph className="w-3.5 h-3.5" />
                   <span>+{hud.runCoins}</span>
                 </div>
@@ -155,12 +168,11 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
           </div>
         </div>
 
-        {/* Unboxed bank summary */}
         <p className="mt-3 text-center font-mono-num text-xs text-slate-300">
           Sky Coin Bank: {totalCoins} Coins
         </p>
 
-        <div className="mt-5 flex flex-col gap-2.5">
+        <div className="mt-4 flex flex-col gap-2.5">
           <button
             type="button"
             onClick={onRestart}
